@@ -23,7 +23,9 @@ html,body{margin:0;height:100%;overflow:hidden;background:#05070f;font-family:-a
 #results{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;background:rgba(5,7,15,.72);backdrop-filter:blur(6px)}
 #results.show{display:flex}
 #resTitle{font-size:6vh;font-weight:900;margin-bottom:4vh;text-align:center}
-#resList{font-size:3vh;line-height:1.9;color:#cdd8f5;text-align:left;min-width:40vw}
+#resList{font-size:2.4vh;line-height:1.7;color:#cdd8f5;text-align:left;min-width:40vw;margin-top:2vh}
+#resNames{font-size:2.6vh;line-height:1.5;color:#ffe9a8;text-align:center;max-width:80vw;margin-top:12px}
+#resNames b{color:#fff;font-size:3vh;display:block;margin-bottom:6px}
 </style>
 </head>
 <body>
@@ -42,6 +44,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#05070f;font-family:-a
 <div id="countdown"></div>
 <div id="results">
   <div id="resTitle"></div>
+  <div id="resNames"></div>
   <div id="resList"></div>
 </div>
 <script>
@@ -115,15 +118,28 @@ function onState(m) {
   const res = $('#results');
   if (ph === 'results') {
     res.classList.add('show');
+    if (!namesLoaded) { namesLoaded = true; loadNames(); }
     const winner = m.teams.find((t) => t.id === m.winnerTeamId);
-    $('#resTitle').textContent = winner ? '🏆 ПОБЕДА: ' + winner.emoji + ' ' + winner.name.toUpperCase() + '!' : '🏁 Финиш!';
+    $('#resTitle').textContent = winner ? '🏆 ПОБЕДА: СТОЛ ' + (winner.table || winner.id + 1) + ' · ' + winner.name.toUpperCase() + '!' : '🏁 Финиш!';
     const sorted = m.teams.slice().sort((a, b) => b.progress - a.progress);
     $('#resList').innerHTML = sorted
-      .map((t, i) => '<div>' + (i + 1) + '. ' + t.emoji + ' ' + t.name + ' — ' + Math.round(t.progress * 100) + '%</div>')
+      .map((t, i) => '<div>' + (i + 1) + '. Стол ' + (t.table || t.id + 1) + ' · ' + t.emoji + ' ' + t.name + ' — ' + Math.round(t.progress * 100) + '%</div>')
       .join('');
   } else {
     res.classList.remove('show');
+    if (namesLoaded) { namesLoaded = false; $('#resNames').innerHTML = ''; }
   }
+}
+
+let namesLoaded = false;
+function loadNames() {
+  fetch('/api/results').then((r) => r.json()).then((d) => {
+    const w = d.winner;
+    if (!w || !w.names || !w.names.length) { $('#resNames').innerHTML = ''; return; }
+    const list = w.names.slice(0, 40).join(', ');
+    const more = w.names.length > 40 ? ' … и ещё ' + (w.names.length - 40) : '';
+    $('#resNames').innerHTML = '<b>Команда победителей (' + w.names.length + '):</b>' + list + more;
+  }).catch(() => {});
 }
 
 function roundRect(x, y, w, h, r) {
@@ -211,7 +227,7 @@ function draw(dt) {
     ctx.fillText(t.emoji + ' ' + t.name, 16, y + laneH / 2 - fs * 0.2);
     ctx.font = '600 ' + Math.min(18, laneH * 0.2) + 'px -apple-system,"Segoe UI",Roboto,Arial,sans-serif';
     ctx.fillStyle = '#8fa2d0';
-    ctx.fillText(t.online + ' онлайн', 16, y + laneH / 2 + fs * 0.75);
+    ctx.fillText('Стол ' + (t.table || t.id + 1) + ' · ' + t.online + ' онлайн', 16, y + laneH / 2 + fs * 0.75);
 
     // бегунок
     const rx = trackL + disp[i] * trackW;

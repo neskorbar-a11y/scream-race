@@ -27,14 +27,20 @@ button.ghost{background:#1b2547;box-shadow:none;font-weight:600}
 #teamBarWrap{width:100%;max-width:340px;height:14px;border-radius:999px;background:#121a38;border:1px solid #2a3768;overflow:hidden;margin-top:6px}
 #teamBar{height:100%;width:0%;background:linear-gradient(90deg,#5aa9ff,#b06bff);transition:width .2s linear}
 #timeLeft{font-size:30px;font-weight:900;font-variant-numeric:tabular-nums;min-height:34px}
+.tables-label{font-size:14px;color:#93a4d0;margin-top:18px}
+.table-grid{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:340px;margin-top:8px}
+.tbtn{width:auto;min-width:88px;padding:12px 10px;margin:0;font-size:15px;font-weight:700;border-radius:14px;border:2px solid #2c3a6e;background:#111a3c;color:#dfe8ff;box-shadow:none}
+.tbtn.sel{border-color:#ffb03a;background:#2c2445;color:#fff}
 </style>
 </head>
 <body>
 
 <div id="v-join" class="view active">
   <h1>🎅 Крик-гонка</h1>
-  <p class="sub">Введите имя — мы распределим вас в одну из команд.<br>Дальше нужно будет кричать в микрофон!</p>
+  <p class="sub">Введите имя и выберите свой стол.<br>Дальше нужно будет кричать в микрофон!</p>
   <input id="nameInput" placeholder="Ваше имя" maxlength="20" autocomplete="off">
+  <div class="tables-label">Ваш стол:</div>
+  <div id="tableGrid" class="table-grid"></div>
   <button id="btnJoin">Участвовать</button>
 </div>
 
@@ -56,6 +62,7 @@ button.ghost{background:#1b2547;box-shadow:none;font-weight:600}
   <div class="small" id="teamProgressLabel" style="margin-top:6px">Прогресс команды</div>
   <div id="teamBarWrap"><div id="teamBar"></div></div>
   <div class="small" id="placeLabel"></div>
+  <div class="small" id="teamNames" style="margin-top:10px;max-width:340px;line-height:1.45"></div>
 </div>
 
 <script>
@@ -66,8 +73,28 @@ function show(v) { for (const k in views) views[k].classList.toggle('active', k 
 let ws = null;
 let myId = localStorage.getItem('sr_id') || null;
 let myName = localStorage.getItem('sr_name') || '';
-let myTeamId = null, myTeamName = '', myEmoji = '';
+let myTeamId = null, myTeamName = '', myEmoji = '', myTable = 0;
 let st = null;
+let selectedTable = Number(new URLSearchParams(location.search).get('table')) | 0 || null;
+
+function buildTables() {
+  if (!st || !st.teams) return;
+  const g = $('#tableGrid');
+  if (Number(g.dataset.n) === st.teams.length) return;
+  g.dataset.n = st.teams.length;
+  g.innerHTML = '';
+  st.teams.forEach((t) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tbtn' + (selectedTable === t.id + 1 ? ' sel' : '');
+    b.textContent = 'Стол ' + (t.id + 1);
+    b.onclick = () => {
+      selectedTable = (selectedTable === t.id + 1) ? null : t.id + 1;
+      Array.from(g.children).forEach((el, i) => el.classList.toggle('sel', selectedTable === i + 1));
+    };
+    g.appendChild(b);
+  });
+}
 let micReady = false;
 let pendingJoin = null;
 
@@ -90,13 +117,14 @@ function connect() {
 
 function onMsg(m) {
   if (m.type === 'joined') {
-    myId = m.id; myName = m.name; myTeamId = m.teamId; myTeamName = m.teamName; myEmoji = m.emoji;
+    myId = m.id; myName = m.name; myTeamId = m.teamId; myTeamName = m.teamName; myEmoji = m.emoji; myTable = m.table || 0;
     localStorage.setItem('sr_id', myId);
     localStorage.setItem('sr_name', myName);
-    $('#badge').textContent = myEmoji + ' ' + myTeamName;
+    $('#badge').textContent = (myTable ? 'Стол ' + myTable + ' · ' : '') + myEmoji + ' ' + myTeamName;
     show(micReady ? 'main' : 'mic');
   } else if (m.type === 'state') {
     st = m;
+    buildTables();
     render();
   }
 }
@@ -108,6 +136,7 @@ $('#btnJoin').onclick = () => {
   localStorage.setItem('sr_name', name);
   localStorage.removeItem('sr_id');
   const msg = { type: 'join', name };
+  if (selectedTable) msg.table = selectedTable;
   if (ws && ws.readyState === 1) send(msg); else pendingJoin = msg;
 };
 
@@ -193,6 +222,7 @@ function render() {
   const sorted = st.teams.slice().sort((a, b) => b.progress - a.progress);
   const place = sorted.findIndex((t) => t.id === myTeamId) + 1;
 
+  if (ph !== 'results' && namesForPhase) { namesForPhase = false; $('#teamNames').textContent = ''; }
   if (ph === 'lobby') {
     statusEl.textContent = '⏳ Ждём старт — смотри на большой экран';
     timeEl.textContent = '';
@@ -207,11 +237,12 @@ function render() {
     timeEl.textContent = fmtTime(st.timeLeft);
     if (myTeam) {
       bar.style.width = (myTeam.progress * 100).toFixed(0) + '%';
-      tpl.textContent = 'Прогресс команды «' + myTeam.name + '»';
+      tpl.textContent = 'Стол ' + (myTable || myTeam.table || '') + ' · ' + myTeam.name;
       placeEl.textContent = place + ' место из ' + st.teams.length + ' • команда кричит на ' + Math.round(myTeam.power * 100) + '%';
     }
   } else if (ph === 'results') {
     const winner = st.teams.find((t) => t.id === st.winnerTeamId);
+    loadTeamNames();
     statusEl.textContent = winner && winner.id === myTeamId
       ? '🏆 ВЫ ПОБЕДИЛИ!'
       : '🏁 Победила команда «' + (winner ? winner.name : '—') + '» ' + (winner ? winner.emoji : '');
@@ -230,6 +261,19 @@ document.addEventListener('pointerdown', () => {
 document.addEventListener('visibilitychange', () => {
   try { if (!document.hidden && audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); } catch (e) { /* ignore */ }
 });
+
+let namesForPhase = null;
+function loadTeamNames() {
+  if (namesForPhase) return;
+  namesForPhase = true;
+  fetch('/api/results').then((r) => r.json()).then((d) => {
+    const w = d.winner;
+    if (!w) return;
+    const box = $('#teamNames');
+    if (w.id === myTeamId) box.textContent = '🏆 Состав вашей команды: ' + w.names.join(', ');
+    else box.textContent = 'Победители (Стол ' + w.table + '): ' + w.names.join(', ');
+  }).catch(() => {});
+}
 
 connect();
 </script>
