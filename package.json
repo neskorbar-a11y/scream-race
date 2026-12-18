@@ -1,0 +1,17 @@
+{
+  "name": "scream-race",
+  "version": "1.0.0",
+  "description": "Новогодняя крик-гонка: гости кричат в телефоны, команды бегут к финишу на большом экране",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "qrcode": "^1.5.3",
+    "ws": "^8.18.0"
+  }
+}

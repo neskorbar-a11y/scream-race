@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Крик-гонка — экран</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#05070f;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#fff}
+#cv{position:fixed;inset:0;width:100%;height:100%}
+#hud{position:fixed;top:2.2vh;left:3vw;right:3vw;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none}
+#title{font-size:3.2vh;font-weight:900;letter-spacing:.06em;text-shadow:0 4px 24px rgba(255,120,60,.35)}
+#timer{font-size:6vh;font-weight:900;font-variant-numeric:tabular-nums;text-shadow:0 4px 24px rgba(90,160,255,.4)}
+#qrCard{position:fixed;right:4vw;top:50%;transform:translateY(-50%);width:min(26vw,420px);background:rgba(18,26,56,.94);border:2px solid #2c3a6e;border-radius:24px;padding:24px;text-align:center;display:none;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+#qrCard.show{display:block}
+#qrCard img{width:100%;border-radius:16px;background:#fff;padding:8px}
+.qr-title{font-size:2.4vh;font-weight:800;margin-bottom:14px;line-height:1.3}
+.qr-sub{font-size:2vh;color:#9fb0d8;margin-top:12px}
+#countdown{position:fixed;inset:0;display:none;align-items:center;justify-content:center;font-size:26vh;font-weight:900;text-shadow:0 0 80px rgba(255,80,60,.7);pointer-events:none}
+#countdown.show{display:flex}
+#results{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;background:rgba(5,7,15,.72);backdrop-filter:blur(6px)}
+#results.show{display:flex}
+#resTitle{font-size:6vh;font-weight:900;margin-bottom:4vh;text-align:center}
+#resList{font-size:3vh;line-height:1.9;color:#cdd8f5;text-align:left;min-width:40vw}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hud">
+  <div id="title">🎄 НОВОГОДНЯЯ КРИК-ГОНКА 🎄</div>
+  <div id="timer"></div>
+</div>
+<div id="qrCard">
+  <div class="qr-title">📱 Наведи камеру на QR<br>и займи место в команде!</div>
+  <img id="qrImg" src="/api/qr.png" alt="QR">
+  <div class="qr-sub" id="joinedCount">В игре: 0</div>
+</div>
+<div id="countdown"></div>
+<div id="results">
+  <div id="resTitle"></div>
+  <div id="resList"></div>
+</div>
+<script>
+const $ = (s) => document.querySelector(s);
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0;
+function resize() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.floor(W * dpr); cv.height = Math.floor(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+const snow = Array.from({ length: 80 }, () => ({
+  x: Math.random(), y: Math.random(), r: 1 + Math.random() * 2.5,
+  s: 0.01 + Math.random() * 0.03, ph: Math.random() * 6.28,
+}));
+
+let st = null, disp = [];
+let ws = null;
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws.onmessage = (e) => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m.type === 'state') onState(m);
+  };
+  ws.onclose = () => setTimeout(connect, 1200);
+}
+connect();
+
+function fmt(s) {
+  s = Math.max(0, Math.ceil(s));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+
+function onState(m) {
+  st = m;
+  if (disp.length !== m.teams.length) disp = m.teams.map((t) => t.progress);
+  const ph = m.phase;
+
+  $('#qrCard').classList.toggle('show', ph === 'lobby');
+  if (ph === 'lobby') {
+    const total = m.teams.reduce((a, t) => a + t.members, 0);
+    $('#joinedCount').textContent = 'В игре: ' + total;
+  }
+
+  const cd = $('#countdown');
+  if (ph === 'countdown') {
+    cd.classList.add('show');
+    cd.textContent = Math.max(1, Math.ceil(m.timeLeft));
+  } else if (ph === 'race' && m.timeLeft > m.duration - 0.7) {
+    cd.classList.add('show');
+    cd.textContent = 'GO!';
+  } else {
+    cd.classList.remove('show');
+  }
+
+  $('#timer').textContent = ph === 'race' ? fmt(m.timeLeft) : '';
+
+  const res = $('#results');
+  if (ph === 'results') {
+    res.classList.add('show');
+    const winner = m.teams.find((t) => t.id === m.winnerTeamId);
+    $('#resTitle').textContent = winner ? '🏆 ПОБЕДА: ' + winner.emoji + ' ' + winner.name.toUpperCase() + '!' : '🏁 Финиш!';
+    const sorted = m.teams.slice().sort((a, b) => b.progress - a.progress);
+    $('#resList').innerHTML = sorted
+      .map((t, i) => '<div>' + (i + 1) + '. ' + t.emoji + ' ' + t.name + ' — ' + Math.round(t.progress * 100) + '%</div>')
+      .join('');
+  } else {
+    res.classList.remove('show');
+  }
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+let last = performance.now();
+let tSec = 0;
+
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(0.1, (now - last) / 1000 || 0.016);
+  last = now;
+  tSec += dt;
+  draw(dt);
+}
+requestAnimationFrame(loop);
+
+function draw(dt) {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#101a3f');
+  g.addColorStop(0.55, '#0a0f26');
+  g.addColorStop(1, '#05070f');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  // снежинки
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  for (const f of snow) {
+    f.y += f.s * dt;
+    if (f.y > 1.02) { f.y = -0.02; f.x = Math.random(); }
+    const x = (f.x + 0.015 * Math.sin(tSec * 0.8 + f.ph)) * W;
+    ctx.beginPath();
+    ctx.arc(x, f.y * H, f.r, 0, 6.283);
+    ctx.fill();
+  }
+
+  if (!st) return;
+
+  const n = st.teams.length;
+  const top = H * 0.15, bottom = H * 0.95;
+  const laneH = (bottom - top) / n;
+  const trackL = Math.max(W * 0.17, 260);
+  const trackR = W * 0.95;
+  const trackW = trackR - trackL;
+
+  // финишная линия в клетку
+  const cell = 10;
+  for (let i = 0; i < Math.ceil((bottom - top) / cell); i++) {
+    for (let j = 0; j < 2; j++) {
+      ctx.fillStyle = (i + j) % 2 === 0 ? '#ffffff' : '#1a1f33';
+      ctx.fillRect(trackR + 14 + j * cell, top + i * cell, cell, cell);
+    }
+  }
+
+  for (let i = 0; i < n; i++) {
+    const t = st.teams[i];
+    disp[i] += (t.progress - disp[i]) * Math.min(1, dt * 8);
+    const y = top + i * laneH;
+
+    // дорожка
+    ctx.fillStyle = 'rgba(255,255,255,0.045)';
+    roundRect(trackL - 6, y + 6, trackW + 12, laneH - 12, 16);
+    ctx.fill();
+
+    // заливка прогресса
+    if (disp[i] > 0.001) {
+      ctx.fillStyle = 'rgba(90,160,255,0.16)';
+      roundRect(trackL - 6, y + 6, Math.max(16, (trackW + 12) * disp[i]), laneH - 12, 16);
+      ctx.fill();
+    }
+
+    // подпись команды
+    const fs = Math.min(30, laneH * 0.34);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 ' + fs + 'px -apple-system,"Segoe UI",Roboto,Arial,sans-serif';
+    ctx.fillStyle = '#dfe8ff';
+    ctx.fillText(t.emoji + ' ' + t.name, 16, y + laneH / 2 - fs * 0.2);
+    ctx.font = '600 ' + Math.min(18, laneH * 0.2) + 'px -apple-system,"Segoe UI",Roboto,Arial,sans-serif';
+    ctx.fillStyle = '#8fa2d0';
+    ctx.fillText(t.online + ' онлайн', 16, y + laneH / 2 + fs * 0.75);
+
+    // бегунок
+    const rx = trackL + disp[i] * trackW;
+    const size = Math.min(58, laneH * 0.72);
+    ctx.font = size + 'px sans-serif';
+    ctx.textAlign = 'center';
+    if (t.power > 0.05 && st.phase === 'race') {
+      ctx.shadowColor = 'rgba(255,150,60,' + (0.35 + t.power * 0.6) + ')';
+      ctx.shadowBlur = 18 + t.power * 34;
+    } else {
+      ctx.shadowBlur = 0;
+    }
+    ctx.fillText(t.emoji, rx, y + laneH / 2);
+    ctx.shadowBlur = 0;
+  }
+}
+</script>
+</body>
+</html>

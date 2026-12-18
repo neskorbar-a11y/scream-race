@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Крик-гонка — админ</title>
+<style>
+body{margin:0;padding:24px;font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:#0a0f26;color:#e8eeff}
+h1{font-size:22px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:16px 0}
+button{padding:12px 18px;border-radius:12px;border:0;font-size:15px;font-weight:700;cursor:pointer;background:#243158;color:#fff}
+button.primary{background:linear-gradient(135deg,#ff3d5a,#ff9f1c)}
+button.danger{background:#7a1f33}
+input{width:70px;padding:10px;border-radius:10px;border:1px solid #33406e;background:#111a3c;color:#fff;text-align:center;font-size:15px}
+#phase{font-size:16px;color:#9fb0d8;margin:10px 0}
+ul{padding:0;list-style:none}
+li{background:#131c3e;border:1px solid #2a3768;border-radius:12px;padding:12px 14px;margin-bottom:8px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+a{color:#8ab6ff}
+</style>
+</head>
+<body>
+<h1>🎛 Админ-панель — Крик-гонка</h1>
+<div id="phase">Подключение…</div>
+<div class="row">
+  <button class="primary" id="start">▶ Старт (отсчёт → гонка 60 сек)</button>
+  <button id="finish">⏹ Завершить досрочно</button>
+  <button class="danger" id="reset">↺ Сброс в лобби</button>
+</div>
+<div class="row">
+  Команд: <input id="teamsN" type="number" min="2" max="10" value="7">
+  <button id="applyTeams">Применить (только в лобби)</button>
+</div>
+<div class="row">
+  Экран для проектора: <a href="/screen.html" target="_blank">/screen.html</a> — откройте в полноэкранном режиме (F11)
+</div>
+<ul id="list"></ul>
+<script>
+const $ = (s) => document.querySelector(s);
+let ws;
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === 'state') render(m); };
+  ws.onclose = () => setTimeout(connect, 1200);
+}
+connect();
+function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+$('#start').onclick = () => send({ type: 'admin', cmd: 'start' });
+$('#finish').onclick = () => send({ type: 'admin', cmd: 'finish' });
+$('#reset').onclick = () => send({ type: 'admin', cmd: 'reset' });
+$('#applyTeams').onclick = () => send({ type: 'admin', cmd: 'teams', n: +$('#teamsN').value });
+
+function render(m) {
+  const names = { lobby: 'Лобби — ждём гостей', countdown: 'Отсчёт…', race: 'Гонка!', results: 'Результаты' };
+  $('#phase').textContent = 'Фаза: ' + (names[m.phase] || m.phase) +
+    (m.phase === 'race' ? ' • осталось ' + m.timeLeft.toFixed(0) + ' с' : '');
+  $('#teamsN').value = m.teams.length;
+  const total = m.teams.reduce((a, t) => a + t.members, 0);
+  const online = m.teams.reduce((a, t) => a + t.online, 0);
+  $('#list').innerHTML =
+    '<li><b>Участников: ' + total + '</b><span>онлайн: ' + online + '</span></li>' +
+    m.teams.map((t) =>
+      '<li><span>' + t.emoji + ' ' + t.name + '</span><span>' + t.members + ' чел. • онлайн ' + t.online +
+      ' • ' + Math.round(t.progress * 100) + '% • мощность ' + Math.round(t.power * 100) + '%</span></li>'
+    ).join('');
+}
+</script>
+</body>
+</html>
