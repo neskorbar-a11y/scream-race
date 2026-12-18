@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0b1026">
+<title>Крик-гонка 🎅</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:radial-gradient(120% 80% at 50% 0%,#1c2757 0%,#0a0e22 55%,#05070f 100%);color:#fff;overflow-x:hidden;-webkit-user-select:none;user-select:none}
+body{display:flex;flex-direction:column;min-height:100vh}
+.view{display:none;flex:1;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;gap:8px}
+.view.active{display:flex}
+h1{font-size:30px;margin:0 0 4px}
+.sub{color:#93a4d0;font-size:15px;line-height:1.45;margin:0}
+input{width:100%;max-width:320px;padding:16px;font-size:18px;text-align:center;color:#fff;background:#111a3c;border:2px solid #2c3a6e;border-radius:16px;outline:none;margin-top:16px}
+input:focus{border-color:#ffb03a}
+button{width:100%;max-width:320px;padding:18px;font-size:18px;font-weight:800;color:#fff;border:0;border-radius:18px;background:linear-gradient(135deg,#ff3d5a,#ff9f1c);box-shadow:0 8px 24px rgba(255,80,60,.35);margin-top:16px;cursor:pointer}
+button:disabled{opacity:.5}
+button.ghost{background:#1b2547;box-shadow:none;font-weight:600}
+#badge{font-size:20px;font-weight:800;background:#141d40;border:1px solid #2c3a6e;border-radius:999px;padding:10px 20px}
+#status{font-size:22px;font-weight:700;min-height:30px;margin-top:8px}
+#meterWrap{width:100%;max-width:340px;height:46px;border-radius:999px;background:#121a38;border:2px solid #2a3768;overflow:hidden;margin-top:8px}
+#meterBar{height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#27d17f,#ffd23f 55%,#ff3d5a);transition:width .06s linear}
+#meterVal{font-size:64px;font-weight:900;line-height:1;margin-top:4px;font-variant-numeric:tabular-nums}
+.small{font-size:14px;color:#93a4d0}
+#teamBarWrap{width:100%;max-width:340px;height:14px;border-radius:999px;background:#121a38;border:1px solid #2a3768;overflow:hidden;margin-top:6px}
+#teamBar{height:100%;width:0%;background:linear-gradient(90deg,#5aa9ff,#b06bff);transition:width .2s linear}
+#timeLeft{font-size:30px;font-weight:900;font-variant-numeric:tabular-nums;min-height:34px}
+</style>
+</head>
+<body>
+
+<div id="v-join" class="view active">
+  <h1>🎅 Крик-гонка</h1>
+  <p class="sub">Введите имя — мы распределим вас в одну из команд.<br>Дальше нужно будет кричать в микрофон!</p>
+  <input id="nameInput" placeholder="Ваше имя" maxlength="20" autocomplete="off">
+  <button id="btnJoin">Участвовать</button>
+</div>
+
+<div id="v-mic" class="view">
+  <h1>🎤 Включите микрофон</h1>
+  <p class="sub">Нажмите кнопку и разрешите доступ к микрофону.<br>Громкость вашего крика будет двигать команду к финишу.</p>
+  <button id="btnMic">Включить микрофон</button>
+  <button id="btnMicRetry" class="ghost" style="display:none">Попробовать ещё раз</button>
+  <p class="sub" id="micError" style="color:#ff8a8a;display:none"></p>
+</div>
+
+<div id="v-main" class="view">
+  <div id="badge">🦌 Команда</div>
+  <div id="status">Подключение…</div>
+  <div id="meterWrap"><div id="meterBar"></div></div>
+  <div id="meterVal">0</div>
+  <div class="small">громкость вашего голоса</div>
+  <div id="timeLeft"></div>
+  <div class="small" id="teamProgressLabel" style="margin-top:6px">Прогресс команды</div>
+  <div id="teamBarWrap"><div id="teamBar"></div></div>
+  <div class="small" id="placeLabel"></div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const views = { join: $('#v-join'), mic: $('#v-mic'), main: $('#v-main') };
+function show(v) { for (const k in views) views[k].classList.toggle('active', k === v); }
+
+let ws = null;
+let myId = localStorage.getItem('sr_id') || null;
+let myName = localStorage.getItem('sr_name') || '';
+let myTeamId = null, myTeamName = '', myEmoji = '';
+let st = null;
+let micReady = false;
+let pendingJoin = null;
+
+let audioCtx = null, analyser = null, buf = null;
+let baseline = null, calib = [], calibrating = false;
+let smooth = 0;
+
+function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  ws = new WebSocket(proto + location.host);
+  ws.onopen = () => {
+    if (pendingJoin) { send(pendingJoin); pendingJoin = null; }
+    else if (myId && myName) send({ type: 'join', name: myName, id: myId });
+  };
+  ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } onMsg(m); };
+  ws.onclose = () => setTimeout(connect, 1200);
+}
+
+function onMsg(m) {
+  if (m.type === 'joined') {
+    myId = m.id; myName = m.name; myTeamId = m.teamId; myTeamName = m.teamName; myEmoji = m.emoji;
+    localStorage.setItem('sr_id', myId);
+    localStorage.setItem('sr_name', myName);
+    $('#badge').textContent = myEmoji + ' ' + myTeamName;
+    show(micReady ? 'main' : 'mic');
+  } else if (m.type === 'state') {
+    st = m;
+    render();
+  }
+}
+
+$('#btnJoin').onclick = () => {
+  const name = $('#nameInput').value.trim();
+  if (!name) { $('#nameInput').focus(); return; }
+  myName = name; myId = null;
+  localStorage.setItem('sr_name', name);
+  localStorage.removeItem('sr_id');
+  const msg = { type: 'join', name };
+  if (ws && ws.readyState === 1) send(msg); else pendingJoin = msg;
+};
+
+$('#btnMic').onclick = startMic;
+$('#btnMicRetry').onclick = startMic;
+
+async function startMic() {
+  $('#micError').style.display = 'none';
+  // AudioContext создаём СРАЗУ в обработчике нажатия: на iPhone/Safari после await
+  // «жест пользователя» теряется, звук остаётся выключенным и микрофон даёт нули.
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch (e) { /* ignore */ }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      video: false,
+    });
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state !== 'running') await audioCtx.resume();
+    const src = audioCtx.createMediaStreamSource(stream);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 1024;
+    src.connect(analyser);
+    buf = new Float32Array(analyser.fftSize);
+    calibrating = true; calib = []; baseline = null;
+    $('#btnMic').disabled = true;
+    $('#btnMic').textContent = 'Калибровка… не шумите 2 сек';
+    setTimeout(() => {
+      calibrating = false;
+      const sorted = calib.slice().sort((a, b) => a - b);
+      baseline = (sorted[Math.floor(sorted.length * 0.8)] || -60) + 3;
+      micReady = true;
+      show('main');
+      render();
+    }, 1500);
+    try { if ('wakeLock' in navigator) navigator.wakeLock.request('screen'); } catch (e) { /* ignore */ }
+  } catch (err) {
+    $('#micError').textContent = 'Не удалось включить микрофон: ' + (err && err.message ? err.message : err) +
+      '. Проверьте разрешения в настройках браузера (значок замка в адресной строке).';
+    $('#micError').style.display = 'block';
+    $('#btnMicRetry').style.display = 'block';
+    $('#btnMic').disabled = false;
+    $('#btnMic').textContent = 'Включить микрофон';
+  }
+}
+
+function measureDb() {
+  analyser.getFloatTimeDomainData(buf);
+  let s = 0;
+  for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i];
+  const rms = Math.sqrt(s / buf.length);
+  return 20 * Math.log10(rms + 1e-9);
+}
+
+setInterval(() => {
+  if (!analyser || !buf) return;
+  const db = measureDb();
+  if (calibrating) { calib.push(db); return; }
+  if (baseline === null) return;
+  const v = Math.max(0, Math.min(1, (db - baseline) / 38));
+  smooth = smooth * 0.5 + v * 0.5;
+  if (st && st.phase === 'race') send({ type: 'level', v: +smooth.toFixed(3) });
+  $('#meterBar').style.width = (smooth * 100).toFixed(0) + '%';
+  $('#meterVal').textContent = Math.round(smooth * 100);
+}, 50);
+
+function fmtTime(s) {
+  s = Math.max(0, Math.ceil(s));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+
+function render() {
+  if (!st) return;
+  const ph = st.phase;
+  const myTeam = st.teams.find((t) => t.id === myTeamId);
+  const statusEl = $('#status');
+  const timeEl = $('#timeLeft');
+  const bar = $('#teamBar');
+  const placeEl = $('#placeLabel');
+  const tpl = $('#teamProgressLabel');
+  const sorted = st.teams.slice().sort((a, b) => b.progress - a.progress);
+  const place = sorted.findIndex((t) => t.id === myTeamId) + 1;
+
+  if (ph === 'lobby') {
+    statusEl.textContent = '⏳ Ждём старт — смотри на большой экран';
+    timeEl.textContent = '';
+    bar.style.width = '0%';
+    placeEl.textContent = '';
+    tpl.textContent = 'Как только на экране пойдёт отсчёт — кричи!';
+  } else if (ph === 'countdown') {
+    statusEl.textContent = 'Приготовься… ' + Math.ceil(st.timeLeft);
+    timeEl.textContent = '';
+  } else if (ph === 'race') {
+    statusEl.textContent = '😱 КРИЧИ!!!';
+    timeEl.textContent = fmtTime(st.timeLeft);
+    if (myTeam) {
+      bar.style.width = (myTeam.progress * 100).toFixed(0) + '%';
+      tpl.textContent = 'Прогресс команды «' + myTeam.name + '»';
+      placeEl.textContent = place + ' место из ' + st.teams.length + ' • команда кричит на ' + Math.round(myTeam.power * 100) + '%';
+    }
+  } else if (ph === 'results') {
+    const winner = st.teams.find((t) => t.id === st.winnerTeamId);
+    statusEl.textContent = winner && winner.id === myTeamId
+      ? '🏆 ВЫ ПОБЕДИЛИ!'
+      : '🏁 Победила команда «' + (winner ? winner.name : '—') + '» ' + (winner ? winner.emoji : '');
+    timeEl.textContent = '';
+    if (myTeam) {
+      bar.style.width = (myTeam.progress * 100).toFixed(0) + '%';
+      placeEl.textContent = 'Ваша команда на ' + place + ' месте';
+    }
+  }
+}
+
+// если звук всё же уснул (свернули вкладку, пришло уведомление) — будим при любом касании
+document.addEventListener('pointerdown', () => {
+  try { if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); } catch (e) { /* ignore */ }
+});
+document.addEventListener('visibilitychange', () => {
+  try { if (!document.hidden && audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); } catch (e) { /* ignore */ }
+});
+
+connect();
+</script>
+</body>
+</html>

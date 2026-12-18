@@ -18,10 +18,24 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(express.static(path.join(__dirname, 'public')));
 
-// QR-код со ссылкой на страницу гостя (строится по адресу, по которому открыт экран)
+// Публичный адрес для QR. Если задана переменная PUBLIC_URL — берём её
+// (например https://scream-race-xxxx.onrender.com), иначе строим по адресу запроса.
+const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+function guestUrl(req) {
+  if (req.query && req.query.u) return String(req.query.u);
+  if (PUBLIC_URL) return PUBLIC_URL + '/';
+  return `${req.protocol}://${req.get('host')}/`;
+}
+
+// Текст ссылки для экрана (чтобы было видно, куда ведёт QR)
+app.get('/api/url', (req, res) => {
+  res.json({ url: guestUrl(req) });
+});
+
+// QR-код со ссылкой на страницу гостя
 app.get('/api/qr.png', async (req, res) => {
   try {
-    const url = req.query.u || `${req.protocol}://${req.get('host')}/`;
+    const url = guestUrl(req);
     const buf = await QRCode.toBuffer(String(url), { width: 720, margin: 1, errorCorrectionLevel: 'M' });
     res.type('png').send(buf);
   } catch (err) {
