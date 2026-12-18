@@ -15,9 +15,6 @@ html,body{margin:0;height:100%;overflow:hidden;background:#05070f;font-family:-a
 #qrCard img{width:100%;border-radius:16px;background:#fff;padding:8px}
 .qr-title{font-size:2.4vh;font-weight:800;margin-bottom:14px;line-height:1.3}
 .qr-sub{font-size:2vh;color:#9fb0d8;margin-top:12px}
-.qr-url{font-size:1.7vh;color:#9fb0d8;margin-top:10px;word-break:break-all;font-family:ui-monospace,Menlo,monospace}
-.qr-warn{display:none;font-size:1.8vh;color:#ffb4b4;background:#3a1420;border:1px solid #7a2a3a;border-radius:12px;padding:10px;margin-top:10px;line-height:1.35}
-.qr-warn.show{display:block}
 #countdown{position:fixed;inset:0;display:none;align-items:center;justify-content:center;font-size:26vh;font-weight:900;text-shadow:0 0 80px rgba(255,80,60,.7);pointer-events:none}
 #countdown.show{display:flex}
 #results{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;background:rgba(5,7,15,.72);backdrop-filter:blur(6px)}
@@ -35,8 +32,6 @@ html,body{margin:0;height:100%;overflow:hidden;background:#05070f;font-family:-a
 <div id="qrCard">
   <div class="qr-title">📱 Наведи камеру на QR<br>и займи место в команде!</div>
   <img id="qrImg" src="/api/qr.png" alt="QR">
-  <div class="qr-url" id="qrUrl"></div>
-  <div class="qr-warn" id="qrWarn">⚠️ Это адрес этого компьютера — телефон его не откроет.<br>Откройте экран по адресу https://… (после выкладки на Render).</div>
   <div class="qr-sub" id="joinedCount">В игре: 0</div>
 </div>
 <div id="countdown"></div>
@@ -65,14 +60,6 @@ const snow = Array.from({ length: 80 }, () => ({
 
 let st = null, disp = [];
 let ws = null;
-fetch('/api/url').then(r => r.json()).then((d) => {
-  const u = d.url || '';
-  $('#qrUrl').textContent = u;
-  if (/^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])/i.test(u)) {
-    $('#qrWarn').classList.add('show');
-  }
-}).catch(() => {});
-
 function connect() {
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
   ws.onmessage = (e) => {
