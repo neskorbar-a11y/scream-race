@@ -27,6 +27,33 @@ function guestUrl(req) {
   return `${req.protocol}://${req.get('host')}/`;
 }
 
+// Текущее состояние
+app.get('/api/state', (req, res) => res.json(snapshot()));
+
+// Итоги со списками имён по командам (для экрана и пульта)
+function resultsData() {
+  const teams = state.teams.map((t) => {
+    const names = [];
+    for (const pid of t.members) {
+      const p = participants.get(pid);
+      if (p) names.push(p.name);
+    }
+    names.sort((a, b) => a.localeCompare(b, 'ru'));
+    return {
+      id: t.id,
+      table: t.id + 1,
+      name: t.name,
+      emoji: t.emoji,
+      progress: +t.progress.toFixed(4),
+      members: t.members.size,
+      names,
+    };
+  });
+  const winner = state.winnerTeamId != null ? teams.find((x) => x.id === state.winnerTeamId) : null;
+  return { phase: state.phase, winnerTeamId: state.winnerTeamId, winner, teams };
+}
+app.get('/api/results', (req, res) => res.json(resultsData()));
+
 // Текст ссылки для экрана (чтобы было видно, куда ведёт QR)
 app.get('/api/url', (req, res) => {
   res.json({ url: guestUrl(req) });
@@ -84,6 +111,7 @@ function snapshot() {
     winnerTeamId: state.winnerTeamId,
     teams: state.teams.map((t) => ({
       id: t.id,
+      table: t.id + 1,
       name: t.name,
       emoji: t.emoji,
       progress: +t.progress.toFixed(4),
@@ -101,7 +129,18 @@ function broadcast() {
   }
 }
 
-function join(ws, name, id) {
+function notifyJoined(p) {
+  const t = state.teams[p.teamId];
+  if (!t) return;
+  if (p.ws && p.ws.readyState === 1) {
+    p.ws.send(JSON.stringify({
+      type: 'joined', id: p.id, name: p.name,
+      teamId: t.id, table: t.id + 1, teamName: t.name, emoji: t.emoji,
+    }));
+  }
+}
+
+function join(ws, name, id, table) {
   name = String(name || '').trim().slice(0, 20) || 'Гость';
 
   // переподключение уже зарегистрированного гостя
@@ -112,22 +151,30 @@ function join(ws, name, id) {
     ws.participantId = p.id;
     const team = state.teams.find((t) => t.id === p.teamId) || state.teams[0];
     p.teamId = team.id;
-    ws.send(JSON.stringify({ type: 'joined', id: p.id, name: p.name, teamId: team.id, teamName: team.name, emoji: team.emoji }));
+    p.table = team.id + 1;
+    notifyJoined(p);
     broadcast();
     return;
   }
 
-  // новый гость — в команду с наименьшим числом участников
-  let team = state.teams[0];
-  for (const t of state.teams) {
-    if (t.members.size < team.members.size) team = t;
+  // гость выбрал стол (1 = «Стол 1») — ставим в команду этого стола
+  let team = null;
+  const tn = Number(table) | 0;
+  if (tn >= 1 && tn <= state.teams.length) team = state.teams[tn - 1];
+
+  // стол не выбран — в команду с наименьшим числом участников
+  if (!team) {
+    team = state.teams[0];
+    for (const t of state.teams) {
+      if (t.members.size < team.members.size) team = t;
+    }
   }
   const pid = Math.random().toString(36).slice(2, 10);
-  p = { id: pid, name, teamId: team.id, level: 0, lastLevelAt: 0, ws };
+  p = { id: pid, name, teamId: team.id, table: team.id + 1, level: 0, lastLevelAt: 0, ws };
   team.members.add(pid);
   participants.set(pid, p);
   ws.participantId = pid;
-  ws.send(JSON.stringify({ type: 'joined', id: pid, name, teamId: team.id, teamName: team.name, emoji: team.emoji }));
+  notifyJoined(p);
   broadcast();
 }
 
@@ -162,15 +209,26 @@ function setTeams(n) {
   if (state.phase !== 'lobby') return;
   n = Math.max(2, Math.min(10, n | 0));
   makeTeams(n);
-  let i = 0;
+  const counts = new Array(n).fill(0);
+  const rest = [];
   for (const p of participants.values()) {
-    const t = state.teams[i % n];
+    if (p.table >= 1 && p.table <= n) {
+      const t = state.teams[p.table - 1];
+      p.teamId = t.id;
+      t.members.add(p.id);
+      counts[t.id]++;
+      notifyJoined(p);
+    } else rest.push(p);
+  }
+  for (const p of rest) {
+    let best = 0;
+    for (let k = 1; k < n; k++) if (counts[k] < counts[best]) best = k;
+    const t = state.teams[best];
     p.teamId = t.id;
+    p.table = t.id + 1;
     t.members.add(p.id);
-    i++;
-    if (p.ws && p.ws.readyState === 1) {
-      p.ws.send(JSON.stringify({ type: 'joined', id: p.id, name: p.name, teamId: t.id, teamName: t.name, emoji: t.emoji }));
-    }
+    counts[t.id]++;
+    notifyJoined(p);
   }
   broadcast();
 }
@@ -227,7 +285,7 @@ wss.on('connection', (ws) => {
     try { m = JSON.parse(raw); } catch { return; }
     switch (m.type) {
       case 'join':
-        join(ws, m.name, m.id);
+        join(ws, m.name, m.id, m.table);
         break;
       case 'level': {
         const p = participants.get(ws.participantId);
