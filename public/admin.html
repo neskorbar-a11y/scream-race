@@ -27,7 +27,9 @@ a{color:#8ab6ff}
   <button class="danger" id="reset">↺ Сброс в лобби</button>
 </div>
 <div class="row">
-  Команд: <input id="teamsN" type="number" min="2" max="10" value="7">
+  Команд: <button id="minusTeams" style="padding:8px 14px">−</button>
+  <input id="teamsN" type="number" min="2" max="10" value="7" inputmode="numeric">
+  <button id="plusTeams" style="padding:8px 14px">+</button>
   <button id="applyTeams">Применить (только в лобби)</button>
 </div>
 <div class="row">
@@ -47,13 +49,29 @@ function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
 $('#start').onclick = () => send({ type: 'admin', cmd: 'start' });
 $('#finish').onclick = () => send({ type: 'admin', cmd: 'finish' });
 $('#reset').onclick = () => send({ type: 'admin', cmd: 'reset' });
-$('#applyTeams').onclick = () => send({ type: 'admin', cmd: 'teams', n: +$('#teamsN').value });
+// Поле числа команд: пока пользователь его правит, сервер не должен его перезаписывать
+let teamsTouched = false;
+const teamsInput = $('#teamsN');
+function teamsValue(v) {
+  v = Math.max(2, Math.min(10, v | 0));
+  teamsInput.value = v;
+  teamsTouched = true;
+}
+teamsInput.addEventListener('input', () => { teamsTouched = true; });
+teamsInput.addEventListener('focus', () => { teamsTouched = true; });
+$('#minusTeams').onclick = () => teamsValue((+teamsInput.value || 7) - 1);
+$('#plusTeams').onclick = () => teamsValue((+teamsInput.value || 7) + 1);
+$('#applyTeams').onclick = () => {
+  const n = Math.max(2, Math.min(10, +teamsInput.value || 7));
+  send({ type: 'admin', cmd: 'teams', n });
+  teamsTouched = false;
+};
 
 function render(m) {
   const names = { lobby: 'Лобби — ждём гостей', countdown: 'Отсчёт…', race: 'Гонка!', results: 'Результаты' };
   $('#phase').textContent = 'Фаза: ' + (names[m.phase] || m.phase) +
     (m.phase === 'race' ? ' • осталось ' + m.timeLeft.toFixed(0) + ' с' : '');
-  $('#teamsN').value = m.teams.length;
+  if (!teamsTouched) $('#teamsN').value = m.teams.length;
   const total = m.teams.reduce((a, t) => a + t.members, 0);
   const online = m.teams.reduce((a, t) => a + t.online, 0);
   $('#list').innerHTML =

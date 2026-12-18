@@ -116,13 +116,19 @@ $('#btnMicRetry').onclick = startMic;
 
 async function startMic() {
   $('#micError').style.display = 'none';
+  // AudioContext создаём СРАЗУ в обработчике нажатия: на iPhone/Safari после await
+  // «жест пользователя» теряется, звук остаётся выключенным и микрофон даёт нули.
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch (e) { /* ignore */ }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       video: false,
     });
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    await audioCtx.resume();
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state !== 'running') await audioCtx.resume();
     const src = audioCtx.createMediaStreamSource(stream);
     analyser = audioCtx.createAnalyser();
     analyser.fftSize = 1024;
@@ -216,6 +222,14 @@ function render() {
     }
   }
 }
+
+// если звук всё же уснул (свернули вкладку, пришло уведомление) — будим при любом касании
+document.addEventListener('pointerdown', () => {
+  try { if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); } catch (e) { /* ignore */ }
+});
+document.addEventListener('visibilitychange', () => {
+  try { if (!document.hidden && audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); } catch (e) { /* ignore */ }
+});
 
 connect();
 </script>
