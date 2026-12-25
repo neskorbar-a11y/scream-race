@@ -7,7 +7,7 @@ const { WebSocketServer } = require('ws');
 const QRCode = require('qrcode');
 
 const PORT = process.env.PORT || 3000;
-const RACE_DURATION = Number(process.env.RACE_DURATION) || 60; // секунд гонки
+const RACE_DURATION = Number(process.env.RACE_DURATION) || 30; // секунд гонки
 const COUNTDOWN = Number(process.env.COUNTDOWN) || 5;          // секунд отсчёта
 const SPEED = Number(process.env.SPEED) || 0.03;               // прогресс/сек при мощности 100%
 
