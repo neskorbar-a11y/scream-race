@@ -22,7 +22,7 @@ a{color:#8ab6ff}
 <h1>🎛 Админ-панель — Крик-гонка</h1>
 <div id="phase">Подключение…</div>
 <div class="row">
-  <button class="primary" id="start">▶ Старт (отсчёт → гонка 60 сек)</button>
+  <button class="primary" id="start">▶ Старт (отсчёт → гонка 30 сек)</button>
   <button id="finish">⏹ Завершить досрочно</button>
   <button class="danger" id="reset">↺ Сброс в лобби</button>
 </div>
@@ -92,6 +92,7 @@ $('#showNames').onclick = () => {
 
 function render(m) {
   const names = { lobby: 'Лобби — ждём гостей', countdown: 'Отсчёт…', race: 'Гонка!', results: 'Результаты' };
+  if (m.duration) $('#start').textContent = '▶ Старт (отсчёт → гонка ' + m.duration + ' сек)';
   $('#phase').textContent = 'Фаза: ' + (names[m.phase] || m.phase) +
     (m.phase === 'race' ? ' • осталось ' + m.timeLeft.toFixed(0) + ' с' : '');
   if (!teamsTouched) $('#teamsN').value = m.teams.length;
